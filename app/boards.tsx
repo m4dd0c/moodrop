@@ -1,7 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Image, Pressable, TextInput, View } from 'react-native';
-import { MOCK_BOARDS } from '../src/mock/data';
 import { useStore } from '../src/state/store';
 import { Body, Button, Card, H1, Screen } from '../src/ui/components';
 import { fonts, radius, space } from '../src/ui/tokens';
@@ -10,20 +9,23 @@ import { Text } from 'react-native';
 
 export default function Boards() {
   const t = useTheme();
-  const { boardIds, toggleBoard, current } = useStore();
+  const { boards: all, boardsLoading, error, boardIds, toggleBoard, current, loadBoards } = useStore();
   const [q, setQ] = useState('');
-  const boards = MOCK_BOARDS.filter((b) => b.name.toLowerCase().includes(q.toLowerCase()));
+  const boards = all.filter((b) => b.name.toLowerCase().includes(q.toLowerCase()));
 
   return (
     <Screen footer={<Button label={boardIds.length ? `Continue with ${boardIds.length}` : 'Pick at least one board'} disabled={!boardIds.length}
       onPress={() => router.replace(current ? '/home' : '/rhythm')} />}>
       <H1>Choose your boards</H1>
       <Body>Moodrop will pick from these at random.</Body>
-      {MOCK_BOARDS.length > 12 && (
+      {all.length > 12 && (
         <TextInput value={q} onChangeText={setQ} placeholder="Search boards" placeholderTextColor={t.muted}
           style={{ backgroundColor: t.chip, color: t.ink, borderRadius: radius.pill, paddingHorizontal: 18, paddingVertical: 12, fontFamily: fonts.sans }} />
       )}
-      {!boards.length && <Body>No boards yet. Save a few Pins from your feed to a board first.</Body>}
+      {error && <Body style={{ color: t.accent }}>{error}</Body>}
+      {error && <Button label="Try again" variant="soft" onPress={loadBoards} />}
+      {boardsLoading && <Body>Loading your boards…</Body>}
+      {!boardsLoading && !error && !boards.length && <Body>No boards yet. Save a few Pins from your feed to a board first.</Body>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
         {boards.map((b) => {
           const on = boardIds.includes(b.id);
@@ -31,7 +33,7 @@ export default function Boards() {
             <Pressable key={b.id} onPress={() => toggleBoard(b.id)} style={{ width: '47%' }}>
               <Card style={{ padding: space.sm, borderWidth: 2, borderColor: on ? t.accent : 'transparent' }}>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', borderRadius: radius.md, overflow: 'hidden' }}>
-                  {b.covers.map((c, i) => <Image key={i} source={{ uri: c }} style={{ width: '50%', aspectRatio: 1 }} />)}
+                  {b.covers.map((c, i) => <Image key={i} source={{ uri: c }} style={{ width: b.covers.length === 1 ? '100%' : '50%', aspectRatio: 1 }} />)}
                 </View>
                 <Text style={{ fontFamily: fonts.sansMedium, color: t.ink, marginTop: space.sm }}>{b.name}</Text>
                 <Body style={{ fontSize: 13 }}>{b.pinCount} Pins{on ? '  ✓' : ''}</Body>

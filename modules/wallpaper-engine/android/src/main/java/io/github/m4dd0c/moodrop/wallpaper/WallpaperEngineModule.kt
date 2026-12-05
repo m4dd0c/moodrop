@@ -48,6 +48,30 @@ class WallpaperEngineModule : Module() {
       )
     }
 
+    AsyncFunction("saveTokens") { access: String, refresh: String?, accessExpiresAt: Double, refreshExpiresAt: Double? ->
+      ConfigStore(context).apply {
+        accessToken = access
+        refreshToken = refresh
+        this.accessExpiresAt = accessExpiresAt.toLong()
+        this.refreshExpiresAt = refreshExpiresAt?.toLong() ?: 0L
+      }
+      Unit
+    }
+
+    AsyncFunction("getAuthState") {
+      val store = ConfigStore(context)
+      mapOf(
+        "connected" to (store.accessToken != null),
+        "accessToken" to store.accessToken,
+        "refreshToken" to store.refreshToken,
+        "accessExpiresAt" to store.accessExpiresAt.toDouble(),
+        "refreshExpiresAt" to store.refreshExpiresAt.toDouble(),
+        "boardIds" to store.boardIds,
+      )
+    }
+
+    AsyncFunction("saveBoardIds") { ids: List<String> -> ConfigStore(context).boardIds = ids }
+
     AsyncFunction("clearAll") {
       RotationScheduler.cancel(context)
       ConfigStore(context).clear()

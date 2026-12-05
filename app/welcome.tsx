@@ -11,11 +11,17 @@ const cards = [
 ];
 
 export default function Welcome() {
-  const connect = useStore((s) => s.connect);
+  const { connect, error, useSampleData } = useStore();
   return (
     <Screen
       scroll={false}
-      footer={<Button label="Connect Pinterest" onPress={() => { connect(); router.replace('/boards'); }} />}
+      footer={
+        <>
+          {error && <Body style={{ textAlign: 'center' }}>{error}</Body>}
+          <Button label="Connect Pinterest" onPress={async () => { await connect(); if (useStore.getState().connected) router.replace('/boards'); }} />
+          {__DEV__ && <Button label="Use sample data (dev)" variant="soft" onPress={() => { useSampleData(); router.replace('/boards'); }} />}
+        </>
+      }
     >
       <View style={{ height: 300, alignItems: 'center', justifyContent: 'center' }}>
         {cards.map((c) => (

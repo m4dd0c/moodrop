@@ -13,6 +13,15 @@ export type RotationStatus = {
   imageCount: number;
 };
 
+export type AuthState = {
+  connected: boolean;
+  accessToken: string | null;
+  refreshToken: string | null;
+  accessExpiresAt: number;
+  refreshExpiresAt: number;
+  boardIds: string[];
+};
+
 type WallpaperEngineNative = {
   setFromUrl(url: string, target: WallpaperTarget): Promise<void>;
   saveConfig(urls: string[], intervalMinutes: number, target: WallpaperTarget, wifiOnly: boolean): Promise<void>;
@@ -20,6 +29,9 @@ type WallpaperEngineNative = {
   cancelRotation(): Promise<void>;
   changeNow(): Promise<void>;
   getStatus(): Promise<RotationStatus>;
+  saveTokens(access: string, refresh: string | null, accessExpiresAt: number, refreshExpiresAt: number | null): Promise<void>;
+  getAuthState(): Promise<AuthState>;
+  saveBoardIds(ids: string[]): Promise<void>;
   clearAll(): Promise<void>;
 };
 

@@ -48,6 +48,28 @@ class ConfigStore(context: Context) {
     get() = prefs.getString("lastError", null)
     set(v) = prefs.edit().putString("lastError", v).apply()
 
+  // --- Pinterest auth (single copy of tokens, native only) ---
+  var accessToken: String?
+    get() = prefs.getString("accessToken", null)
+    set(v) = prefs.edit().putString("accessToken", v).apply()
+
+  var refreshToken: String?
+    get() = prefs.getString("refreshToken", null)
+    set(v) = prefs.edit().putString("refreshToken", v).apply()
+
+  /** Epoch millis. */
+  var accessExpiresAt: Long
+    get() = prefs.getLong("accessExpiresAt", 0L)
+    set(v) = prefs.edit().putLong("accessExpiresAt", v).apply()
+
+  var refreshExpiresAt: Long
+    get() = prefs.getLong("refreshExpiresAt", 0L)
+    set(v) = prefs.edit().putLong("refreshExpiresAt", v).apply()
+
+  var boardIds: List<String>
+    get() = readList("boardIds")
+    set(v) = writeList("boardIds", v)
+
   fun clear() = prefs.edit().clear().apply()
 
   private fun readList(key: String): List<String> {
