@@ -1,0 +1,9 @@
+io.github.m4dd0c.moodrop.wallpaper.wallpaper-engine-pngs-0 /Users/manish/Code/Personal/moodrop/modules/wallpaper-engine/android/build/generated/res/pngs/debug
+io.github.m4dd0c.moodrop.wallpaper.wallpaper-engine-updated_navigation_xml-1 /Users/manish/Code/Personal/moodrop/modules/wallpaper-engine/android/build/generated/updated_navigation_xml/debug
+io.github.m4dd0c.moodrop.wallpaper.wallpaper-engine-mergeDebugResources-2 /Users/manish/Code/Personal/moodrop/modules/wallpaper-engine/android/build/intermediates/incremental/debug/mergeDebugResources/merged.dir
+io.github.m4dd0c.moodrop.wallpaper.wallpaper-engine-mergeDebugResources-3 /Users/manish/Code/Personal/moodrop/modules/wallpaper-engine/android/build/intermediates/incremental/debug/mergeDebugResources/stripped.dir
+io.github.m4dd0c.moodrop.wallpaper.wallpaper-engine-debug-4 /Users/manish/Code/Personal/moodrop/modules/wallpaper-engine/android/build/intermediates/merged_res/debug/mergeDebugResources
+io.github.m4dd0c.moodrop.wallpaper.wallpaper-engine-debug-5 /Users/manish/Code/Personal/moodrop/modules/wallpaper-engine/android/build/intermediates/packaged_res/debug/packageDebugResources
+io.github.m4dd0c.moodrop.wallpaper.wallpaper-engine-debug-6 /Users/manish/Code/Personal/moodrop/modules/wallpaper-engine/android/src/debug/res
+io.github.m4dd0c.moodrop.wallpaper.wallpaper-engine-main-7 /Users/manish/Code/Personal/moodrop/modules/wallpaper-engine/android/src/main/res
+gradleHome-0 /Users/manish/.gradle

@@ -26,10 +26,8 @@
 # Metro
 # Native
 # typescript
-android/
 dist/
 expo-env.d.ts
-ios/
 node_modules/
 npm-debug.*
 web-build/
