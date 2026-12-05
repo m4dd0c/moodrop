@@ -1,0 +1,4 @@
+{
+  "platforms": ["android"],
+  "android": { "modules": ["io.github.m4dd0c.moodrop.wallpaper.WallpaperEngineModule"] }
+}
