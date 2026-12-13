@@ -7,6 +7,22 @@ import { fonts, radius, space } from '../src/ui/tokens';
 import { useTheme } from '../src/ui/theme';
 import { Text } from 'react-native';
 
+function Mosaic({ covers }: { covers: string[] }) {
+  const t = useTheme();
+  const [w, setW] = useState(0);
+  const tile = covers.length === 1 ? w : w / 2;
+  return (
+    <View
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      style={{ flexDirection: 'row', flexWrap: 'wrap', borderRadius: radius.md, overflow: 'hidden', backgroundColor: t.chip, height: covers.length > 2 ? w : covers.length ? tile : w * 0.6 }}
+    >
+      {w > 0 && covers.slice(0, 4).map((c, i) => (
+        <Image key={i} source={{ uri: c }} resizeMode="cover" style={{ width: tile, height: covers.length > 2 ? tile : w }} />
+      ))}
+    </View>
+  );
+}
+
 export default function Boards() {
   const t = useTheme();
   const { boards: all, boardsLoading, error, boardIds, toggleBoard, current, loadBoards } = useStore();
@@ -32,9 +48,7 @@ export default function Boards() {
           return (
             <Pressable key={b.id} onPress={() => toggleBoard(b.id)} style={{ width: '47%' }}>
               <Card style={{ padding: space.sm, borderWidth: 2, borderColor: on ? t.accent : 'transparent' }}>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', borderRadius: radius.md, overflow: 'hidden' }}>
-                  {b.covers.map((c, i) => <Image key={i} source={{ uri: c }} style={{ width: b.covers.length === 1 ? '100%' : '50%', aspectRatio: 1 }} />)}
-                </View>
+                <Mosaic covers={b.covers} />
                 <Text style={{ fontFamily: fonts.sansMedium, color: t.ink, marginTop: space.sm }}>{b.name}</Text>
                 <Body style={{ fontSize: 13 }}>{b.pinCount} Pins{on ? '  ✓' : ''}</Body>
               </Card>

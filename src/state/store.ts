@@ -1,21 +1,26 @@
 import { create } from 'zustand';
 import { WallpaperEngine, WallpaperTarget } from '../../modules/wallpaper-engine';
-import { listBoards } from '../api/pinterest';
+import { getPin, listBoards } from '../api/pinterest';
 import { signIn } from '../auth/pinterest';
 import { AuthError } from '../auth/tokenExchange';
 import { Board, MOCK_BOARDS, Pin, mockPinsFor } from '../mock/data';
 
-const HOUR = 3600_000;
+const MINUTE = 60_000;
+export const MIN_INTERVAL_MIN = 15; // WorkManager's periodic minimum
+export const MAX_INTERVAL_MIN = 7 * 24 * 60; // 7 days
+const clampInterval = (m: number) => Math.min(MAX_INTERVAL_MIN, Math.max(MIN_INTERVAL_MIN, Math.round(m)));
 
 type State = {
   ready: boolean;
+  busy: 'change' | 'skip' | 'pause' | null;
+  lastChangeAt: number | null;
   sample: boolean;
   boards: Board[];
   boardsLoading: boolean;
   error: string | null;
   connected: boolean;
   boardIds: string[];
-  intervalHours: number;
+  intervalMinutes: number;
   target: WallpaperTarget;
   wifiOnly: boolean;
   paused: boolean;
@@ -26,27 +31,28 @@ type State = {
   hydrate: () => Promise<void>;
   connect: () => Promise<void>;
   useSampleData: () => void;
+  connectWithDevToken: () => Promise<void>;
   loadBoards: () => Promise<void>;
   disconnect: () => Promise<void>;
   toggleBoard: (id: string) => void;
-  setInterval: (h: number) => void;
+  setIntervalMinutes: (m: number) => void;
   setTarget: (t: WallpaperTarget) => void;
   setWifiOnly: (v: boolean) => void;
-  start: () => void;
-  changeNow: () => void;
-  skip: () => void;
-  togglePause: () => void;
+  start: () => Promise<void>;
+  changeNow: () => Promise<void>;
+  skip: () => Promise<void>;
+  togglePause: () => Promise<void>;
 };
 
 const initial = {
   sample: false, boards: [] as Board[], boardsLoading: false, error: null as string | null,
-  connected: false, boardIds: [] as string[], intervalHours: 6, target: 'both' as WallpaperTarget, wifiOnly: false,
+  connected: false, boardIds: [] as string[], intervalMinutes: 360, target: 'both' as WallpaperTarget, wifiOnly: false,
   paused: false, current: null as Pin | null, history: [] as Pin[], skipped: [] as string[], nextChangeAt: null as number | null,
 };
 
 export const useStore = create<State>((set, get) => {
-  const rotate = (skipCurrent: boolean) => {
-    const { boardIds, current, history, skipped, intervalHours } = get();
+  const mockRotate = (skipCurrent: boolean) => {
+    const { boardIds, current, history, skipped, intervalMinutes } = get();
     const seen = new Set([...history.slice(0, 5).map((p) => p.id), ...skipped, current?.id]);
     const pool = mockPinsFor(boardIds).filter((p) => !seen.has(p.id));
     if (!pool.length) return;
@@ -55,17 +61,65 @@ export const useStore = create<State>((set, get) => {
       current: next,
       history: current ? [current, ...history].slice(0, 8) : history,
       skipped: skipCurrent && current ? [...skipped, current.id] : skipped,
-      nextChangeAt: Date.now() + intervalHours * HOUR,
+      nextChangeAt: Date.now() + intervalMinutes * MINUTE,
     });
   };
+  const fail = (e: unknown) => set({ error: e instanceof Error ? e.message : 'Something went wrong.' });
+
+  const pinCache = new Map<string, Pin>();
+  const resolve = async (id: string): Promise<Pin | null> => {
+    const hit = pinCache.get(id);
+    if (hit) return hit;
+    const info = await getPin(id);
+    if (info) pinCache.set(id, info);
+    return info;
+  };
+
+  /** Pull the native engine's state into the UI. Source of truth in real mode. */
+  const sync = async () => {
+    const st = await WallpaperEngine.getStatus();
+    if (st.needsReconnect) {
+      set({ connected: false, error: 'Pinterest needs you to reconnect. Tap to sign in again.' });
+      return;
+    }
+    const current = st.currentId ? await resolve(st.currentId) : null;
+    const history = (await Promise.all(st.historyIds.map(resolve))).filter((p): p is Pin => !!p);
+    set({
+      current, history, paused: st.paused, boardIds: st.boardIds, lastChangeAt: st.lastChangeAt,
+      intervalMinutes: clampInterval(st.intervalMinutes),
+      target: st.target, wifiOnly: st.wifiOnly,
+      nextChangeAt: st.paused ? null : st.nextRunAt,
+      error: st.lastError,
+    });
+  };
+
+  const pushSettings = async () => {
+    const { intervalMinutes, target, wifiOnly, paused } = get();
+    await WallpaperEngine.saveSettings(intervalMinutes, target, wifiOnly);
+    if (!paused && (await WallpaperEngine.getStatus()).scheduled) await WallpaperEngine.scheduleRotation();
+  };
+
+  const act = async (kind: 'change' | 'skip' | 'pause', fn: () => Promise<void>) => {
+    if (get().busy) return; // ignore taps while a change is running
+    set({ busy: kind, error: null });
+    try { await fn(); } catch (e) { fail(e); }
+    await sync().catch(() => {});
+    set({ busy: null });
+  };
+
   return {
     ...initial,
     ready: false,
+    busy: null,
+    lastChangeAt: null,
     hydrate: async () => {
       try {
         const a = await WallpaperEngine.getAuthState();
         set({ connected: a.connected, boardIds: a.boardIds, ready: true });
-        if (a.connected) await get().loadBoards();
+        if (a.connected) {
+          await get().loadBoards();
+          await sync().catch(() => {});
+        }
       } catch {
         set({ ready: true });
       }
@@ -79,6 +133,19 @@ export const useStore = create<State>((set, get) => {
         await get().loadBoards();
       } catch (e) {
         set({ error: e instanceof Error ? e.message : 'Something went wrong. Try again.' });
+      }
+    },
+    // DEV ONLY: bypasses OAuth with a portal-generated token (Trial apps can't exchange codes yet).
+    connectWithDevToken: async () => {
+      const token = process.env.EXPO_PUBLIC_PINTEREST_DEV_TOKEN;
+      if (!__DEV__ || !token) return set({ error: 'No dev token configured.' });
+      try {
+        await WallpaperEngine.saveTokens(token, null, Date.now() + 29 * 24 * 3600_000, null);
+        await WallpaperEngine.saveClientCredentials(process.env.EXPO_PUBLIC_PINTEREST_APP_ID ?? '', process.env.EXPO_PUBLIC_PINTEREST_APP_SECRET ?? '');
+        set({ connected: true, error: null });
+        await get().loadBoards();
+      } catch (e) {
+        fail(e);
       }
     },
     useSampleData: () => set({ connected: true, sample: true, boards: MOCK_BOARDS, error: null }),
@@ -103,13 +170,30 @@ export const useStore = create<State>((set, get) => {
       set({ boardIds: ids });
       if (!get().sample) WallpaperEngine.saveBoardIds(ids).catch(() => {});
     },
-    setInterval: (h) => set({ intervalHours: h }),
-    setTarget: (target) => set({ target }),
-    setWifiOnly: (wifiOnly) => set({ wifiOnly }),
-    start: () => { if (!get().current) rotate(false); },
-    changeNow: () => rotate(false),
-    skip: () => rotate(true),
-    togglePause: () => set((s) => ({ paused: !s.paused, nextChangeAt: s.paused ? Date.now() + s.intervalHours * HOUR : null })),
+    setIntervalMinutes: (m) => { set({ intervalMinutes: clampInterval(m) }); if (!get().sample) pushSettings().catch(fail); },
+    setTarget: (target) => { set({ target }); if (!get().sample) pushSettings().catch(fail); },
+    setWifiOnly: (wifiOnly) => { set({ wifiOnly }); if (!get().sample) pushSettings().catch(fail); },
+    start: async () => {
+      if (get().sample) { if (!get().current) mockRotate(false); return; }
+      await act('change', async () => {
+        await pushSettings();
+        await WallpaperEngine.saveBoardIds(get().boardIds);
+        await WallpaperEngine.scheduleRotation();
+        await WallpaperEngine.changeNow();
+      });
+    },
+    changeNow: async () => {
+      if (get().sample) return mockRotate(false);
+      await act('change', () => WallpaperEngine.changeNow());
+    },
+    skip: async () => {
+      if (get().sample) return mockRotate(true);
+      await act('skip', () => WallpaperEngine.skip());
+    },
+    togglePause: async () => {
+      if (get().sample) return set((s) => ({ paused: !s.paused, nextChangeAt: s.paused ? Date.now() + s.intervalMinutes * MINUTE : null }));
+      await act('pause', () => (get().paused ? WallpaperEngine.resume() : WallpaperEngine.pause()));
+    },
   };
 });
 

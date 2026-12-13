@@ -32,12 +32,44 @@ class WallpaperEngineModule : Module() {
     AsyncFunction("cancelRotation") { RotationScheduler.cancel(context) }
 
     AsyncFunction("changeNow") { RotationEngine.rotate(context) }
+    AsyncFunction("skip") { RotationEngine.rotate(context, skip = true) }
+
+    AsyncFunction("saveSettings") { intervalMinutes: Int, target: String, wifiOnly: Boolean ->
+      ConfigStore(context).apply {
+        this.intervalMinutes = intervalMinutes
+        this.target = target
+        this.wifiOnly = wifiOnly
+      }
+      Unit
+    }
+
+    AsyncFunction("saveClientCredentials") { id: String, secret: String ->
+      ConfigStore(context).apply { clientId = id; clientSecret = secret }
+      Unit
+    }
+
+    AsyncFunction("pause") {
+      ConfigStore(context).paused = true
+      RotationScheduler.cancel(context)
+    }
+
+    AsyncFunction("resume") {
+      val store = ConfigStore(context)
+      store.paused = false
+      RotationScheduler.schedule(context, store.intervalMinutes, store.wifiOnly)
+    }
 
     AsyncFunction("getStatus") {
       val store = ConfigStore(context)
       val (state, nextRunAt) = RotationScheduler.info(context)
       mapOf(
         "scheduled" to (state != null),
+        "paused" to store.paused,
+        "needsReconnect" to store.needsReconnect,
+        "historyIds" to store.historyIds,
+        "boardIds" to store.boardIds,
+        "target" to store.target,
+        "wifiOnly" to store.wifiOnly,
         "workState" to state,
         "nextRunAt" to nextRunAt,
         "lastChangeAt" to store.lastChangeAt.takeIf { it > 0 },
@@ -53,6 +85,7 @@ class WallpaperEngineModule : Module() {
         accessToken = access
         refreshToken = refresh
         this.accessExpiresAt = accessExpiresAt.toLong()
+        needsReconnect = false
         this.refreshExpiresAt = refreshExpiresAt?.toLong() ?: 0L
       }
       Unit

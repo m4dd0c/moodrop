@@ -54,3 +54,22 @@ export async function listBoards(): Promise<Board[]> {
   } while (bookmark);
   return out;
 }
+
+export type PinInfo = { id: string; imageUrl: string; boardId: string };
+
+// TODO(verify): media.images size keys. History/current thumbnails only; IDs are the stored data.
+type ApiPin = { id: string; board_id?: string; media?: { images?: Record<string, { url: string; width: number; height: number }> } };
+
+export async function getPin(id: string): Promise<PinInfo | null> {
+  try {
+    const pin = await get<ApiPin>(`/pins/${id}`);
+    const images = Object.values(pin.media?.images ?? {});
+    // Prefer a mid-size image for thumbnails; fall back to the largest.
+    const sorted = images.sort((a, b) => b.width - a.width);
+    const pick = sorted.find((i) => i.width <= 800) ?? sorted[sorted.length - 1];
+    return pick ? { id: pin.id, imageUrl: pick.url, boardId: pin.board_id ?? '' } : null;
+  } catch (e) {
+    if (e instanceof AuthError) throw e;
+    return null; // Pin deleted or unavailable: just drop it from the strip.
+  }
+}

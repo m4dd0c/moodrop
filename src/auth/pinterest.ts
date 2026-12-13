@@ -36,6 +36,8 @@ export async function signIn(): Promise<boolean> {
     throw new AuthError(result.type === 'error' ? result.params?.error_description ?? 'Access was denied.' : 'Sign-in failed.', 'denied');
   }
   await persist(await exchangeCode(result.params.code, redirectUri));
+  // The background worker refreshes tokens natively, so it needs the credentials too (risk R1).
+  await WallpaperEngine.saveClientCredentials(clientId, process.env.EXPO_PUBLIC_PINTEREST_APP_SECRET ?? '');
   return true;
 }
 

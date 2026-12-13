@@ -1,23 +1,79 @@
 package io.github.m4dd0c.moodrop.wallpaper
 
 import android.content.Context
+import java.io.IOException
 
 /** One rotation step: pick -> set -> record. Blocking; call off the main thread. */
 object RotationEngine {
-  fun rotate(context: Context) {
+  private const val HISTORY = 8
+  private const val MAX_SKIPPED = 200
+
+  private data class Choice(val id: String, val url: String, val poolSize: Int)
+
+  fun rotate(context: Context, skip: Boolean = false) {
     val store = ConfigStore(context)
-    val urls = store.imageUrls
-    val url = Picker.pick(urls, store.recentIds)
-      ?: throw IllegalStateException("No images configured")
+    if (skip) store.currentId?.let { store.skippedIds = (store.skippedIds + it).takeLast(MAX_SKIPPED) }
     try {
-      WallpaperSetter.setFromUrl(context, url, Target.parse(store.target))
+      val choice = if (store.accessToken != null && store.boardIds.isNotEmpty()) fromBoards(store) else fromUrls(store)
+      WallpaperSetter.setFromUrl(context, choice.url, Target.parse(store.target))
+      store.currentId?.let { prev -> store.historyIds = (listOf(prev) + store.historyIds.filter { it != prev }).take(HISTORY) }
+      store.recentIds = Picker.remember(store.recentIds, choice.id, choice.poolSize)
+      store.currentId = choice.id
+      store.lastChangeAt = System.currentTimeMillis()
+      store.lastError = null
     } catch (e: Exception) {
-      store.lastError = e.message ?: e.javaClass.simpleName
+      store.lastError = message(e)
       throw e
     }
-    store.recentIds = Picker.remember(store.recentIds, url, urls.size)
-    store.currentId = url
-    store.lastChangeAt = System.currentTimeMillis()
-    store.lastError = null
+  }
+
+  private fun fromBoards(store: ConfigStore): Choice {
+    val client = PinterestClient(store)
+    val pool = LinkedHashMap<String, PinImage>()
+    var failures = 0
+    var lastFailure: Exception? = null
+    val boards = store.boardIds
+    for (board in boards) {
+      try {
+        client.listBoardImages(board).forEach { pool.putIfAbsent(it.pinId, it) }
+      } catch (e: AuthExpiredException) {
+        throw e
+      } catch (e: BoardNotFoundException) {
+        // Deleted or stale board: forget it and carry on with the others.
+        store.boardIds = store.boardIds.filter { it != board }
+      } catch (e: Exception) {
+        failures++
+        lastFailure = e
+      }
+    }
+    if (store.boardIds.isEmpty()) {
+      throw NoImagesException("The boards you picked no longer exist. Choose your boards again.")
+    }
+    if (pool.isEmpty()) {
+      // Every board failed -> surface the real cause; otherwise the boards are just empty.
+      if (failures == boards.size && lastFailure != null) throw lastFailure
+      throw NoImagesException("Your boards have no usable images yet.")
+    }
+    // Prefer sharp images; only fall back to small ones if nothing else exists.
+    val sharp = pool.values.filter { it.good }
+    val usable = if (sharp.isNotEmpty()) sharp else pool.values.toList()
+    val id = Picker.pick(usable.map { it.pinId }, store.recentIds + store.skippedIds)
+      ?: throw NoImagesException("Your boards have no usable images yet.")
+    return Choice(id, pool.getValue(id).url, usable.size)
+  }
+
+  /** Phase 2 test mode: plain URL list. */
+  private fun fromUrls(store: ConfigStore): Choice {
+    val urls = store.imageUrls
+    val url = Picker.pick(urls, store.recentIds) ?: throw NoImagesException("No images configured")
+    return Choice(url, url, urls.size)
+  }
+
+  private fun message(e: Exception): String = when (e) {
+    is AuthExpiredException -> "Pinterest needs you to reconnect. Tap to sign in again."
+    is NonRetryableException, is NoImagesException -> e.message ?: "Something went wrong."
+    is RetryableApiException -> e.message ?: "Pinterest is busy. Will try again."
+    is IOException -> "Couldn't reach Pinterest. Will try again."
+    else -> e.message ?: e.javaClass.simpleName
   }
 }

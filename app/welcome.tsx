@@ -11,7 +11,7 @@ const cards = [
 ];
 
 export default function Welcome() {
-  const { connect, error, useSampleData } = useStore();
+  const { connect, error, useSampleData, connectWithDevToken } = useStore();
   return (
     <Screen
       scroll={false}
@@ -19,6 +19,7 @@ export default function Welcome() {
         <>
           {error && <Body style={{ textAlign: 'center' }}>{error}</Body>}
           <Button label="Connect Pinterest" onPress={async () => { await connect(); if (useStore.getState().connected) router.replace('/boards'); }} />
+          {__DEV__ && <Button label="Use dev token (dev)" variant="soft" onPress={async () => { await connectWithDevToken(); if (useStore.getState().connected) router.replace('/boards'); }} />}
           {__DEV__ && <Button label="Use sample data (dev)" variant="soft" onPress={() => { useSampleData(); router.replace('/boards'); }} />}
         </>
       }

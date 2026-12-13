@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextProps, View, ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextProps, View, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fonts, radius, space } from './tokens';
 import { useTheme } from './theme';
@@ -28,18 +28,19 @@ export function Body({ children, style, muted = true, ...p }: TextProps & { mute
 
 const tap = () => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
-export function Button({ label, onPress, variant = 'primary', disabled, style }: {
-  label: string; onPress: () => void; variant?: 'primary' | 'soft' | 'danger'; disabled?: boolean; style?: ViewStyle;
+export function Button({ label, onPress, variant = 'primary', disabled, loading, style }: {
+  label: string; onPress: () => void; variant?: 'primary' | 'soft' | 'danger'; disabled?: boolean; loading?: boolean; style?: ViewStyle;
 }) {
   const t = useTheme();
   const bg = variant === 'primary' ? t.accent : t.chip;
   const fg = variant === 'primary' ? t.onAccent : variant === 'danger' ? t.accent : t.ink;
   return (
     <Pressable
-      disabled={disabled}
+      disabled={disabled || loading}
       onPress={() => { tap(); onPress(); }}
-      style={({ pressed }) => [s.button, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.85 : 1 }, style]}
+      style={({ pressed }) => [s.button, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed || loading ? 0.85 : 1, flexDirection: 'row', gap: 10 }, style]}
     >
+      {loading && <ActivityIndicator size="small" color={fg} />}
       <Text style={{ fontFamily: fonts.sansMedium, fontSize: 16, color: fg }}>{label}</Text>
     </Pressable>
   );

@@ -18,7 +18,7 @@ export function BatteryTips() {
 export default function Battery() {
   const start = useStore((s) => s.start);
   return (
-    <Screen footer={<Button label="Start Moodrop" onPress={() => { start(); router.replace('/home'); }} />}>
+    <Screen footer={<Button label="Start Moodrop" onPress={async () => { await start(); router.replace('/home'); }} />}>
       <H1>One last thing</H1>
       <Body>Some phones stop background apps to save battery. If your wallpaper stops changing, allow Moodrop to run in the background:</Body>
       <BatteryTips />

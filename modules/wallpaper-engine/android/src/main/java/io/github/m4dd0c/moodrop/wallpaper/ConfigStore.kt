@@ -70,6 +70,31 @@ class ConfigStore(context: Context) {
     get() = readList("boardIds")
     set(v) = writeList("boardIds", v)
 
+  var clientId: String?
+    get() = prefs.getString("clientId", null)
+    set(v) = prefs.edit().putString("clientId", v).apply()
+
+  var clientSecret: String?
+    get() = prefs.getString("clientSecret", null)
+    set(v) = prefs.edit().putString("clientSecret", v).apply()
+
+  var skippedIds: List<String>
+    get() = readList("skipped")
+    set(v) = writeList("skipped", v)
+
+  /** Most recent first, Pin IDs only. */
+  var historyIds: List<String>
+    get() = readList("history")
+    set(v) = writeList("history", v)
+
+  var paused: Boolean
+    get() = prefs.getBoolean("paused", false)
+    set(v) = prefs.edit().putBoolean("paused", v).apply()
+
+  var needsReconnect: Boolean
+    get() = prefs.getBoolean("needsReconnect", false)
+    set(v) = prefs.edit().putBoolean("needsReconnect", v).apply()
+
   fun clear() = prefs.edit().clear().apply()
 
   private fun readList(key: String): List<String> {
