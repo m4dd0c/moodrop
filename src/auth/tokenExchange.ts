@@ -6,6 +6,8 @@
 const TOKEN_URL = 'https://api.pinterest.com/v5/oauth/token';
 const CLIENT_ID = process.env.EXPO_PUBLIC_PINTEREST_APP_ID ?? '';
 const CLIENT_SECRET = process.env.EXPO_PUBLIC_PINTEREST_APP_SECRET ?? '';
+/** When set, the secret lives on the proxy (server/token-proxy.ts) and never ships in the app. */
+export const TOKEN_PROXY_URL = process.env.EXPO_PUBLIC_TOKEN_PROXY_URL ?? '';
 
 export type Tokens = {
   accessToken: string;
@@ -21,19 +23,25 @@ export class AuthError extends Error {
 }
 
 async function post(params: Record<string, string>): Promise<Tokens> {
-  if (!CLIENT_ID || !CLIENT_SECRET) {
+  if (!TOKEN_PROXY_URL && (!CLIENT_ID || !CLIENT_SECRET)) {
     throw new AuthError('Pinterest app credentials are missing. Add them to .env.local.', 'config');
   }
   let res: Response;
   try {
-    res = await fetch(TOKEN_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${btoa(`${CLIENT_ID}:${CLIENT_SECRET}`)}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams(params).toString(),
-    });
+    res = TOKEN_PROXY_URL
+      ? await fetch(TOKEN_PROXY_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(params),
+        })
+      : await fetch(TOKEN_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Basic ${btoa(`${CLIENT_ID}:${CLIENT_SECRET}`)}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams(params).toString(),
+        });
   } catch {
     throw new AuthError("Couldn't reach Pinterest. Check your connection.", 'network');
   }

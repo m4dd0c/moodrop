@@ -24,12 +24,6 @@ class PinterestClient(private val store: ConfigStore) {
     const val BASE = "https://api.pinterest.com/v5"
     const val PAGE_SIZE = 100
     const val MAX_PAGES_PER_BOARD = 3 // keeps request volume low on Trial access
-    // TODO(verify): sensible minimums for a phone wallpaper.
-    const val MIN_LONG_SIDE = 1000
-    const val MIN_SHORT_SIDE = 500
-    // Below this a Pin is never used (it would be a blurry smear).
-    const val FLOOR_LONG_SIDE = 400
-    const val FLOOR_SHORT_SIDE = 250
   }
 
   // --- auth ---
@@ -42,20 +36,28 @@ class PinterestClient(private val store: ConfigStore) {
 
   private fun refresh(): String {
     val rt = store.refreshToken
+    val proxy = store.tokenProxyUrl
     val id = store.clientId
     val secret = store.clientSecret
-    if (rt == null || id == null || secret == null) {
+    if (rt == null || (proxy == null && (id == null || secret == null))) {
       store.needsReconnect = true
       throw AuthExpiredException("No refresh token")
     }
-    val body = "grant_type=refresh_token&continuous_refresh=true&refresh_token=" + URLEncoder.encode(rt, "UTF-8")
-    val conn = (URL("$BASE/oauth/token").openConnection() as HttpURLConnection).apply {
+    val conn = (URL(proxy ?: "$BASE/oauth/token").openConnection() as HttpURLConnection).apply {
       requestMethod = "POST"
       connectTimeout = 15_000
       readTimeout = 30_000
       doOutput = true
-      setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-      setRequestProperty("Authorization", "Basic " + Base64.encodeToString("$id:$secret".toByteArray(), Base64.NO_WRAP))
+    }
+    val body: String
+    if (proxy != null) {
+      // The proxy holds the app secret; send JSON only.
+      conn.setRequestProperty("Content-Type", "application/json")
+      body = JSONObject().put("grant_type", "refresh_token").put("continuous_refresh", "true").put("refresh_token", rt).toString()
+    } else {
+      conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+      conn.setRequestProperty("Authorization", "Basic " + Base64.encodeToString("$id:$secret".toByteArray(), Base64.NO_WRAP))
+      body = "grant_type=refresh_token&continuous_refresh=true&refresh_token=" + URLEncoder.encode(rt, "UTF-8")
     }
     conn.outputStream.use { it.write(body.toByteArray()) }
     val code = conn.responseCode
@@ -114,6 +116,9 @@ class PinterestClient(private val store: ConfigStore) {
     return out
   }
 
+  /** One Pin by ID (used to re-apply a wallpaper from history). Null if it has no usable image. */
+  fun getPinImage(pinId: String): PinImage? = parsePin(getJson("/pins/$pinId"))
+
   // TODO(verify against live API): media.media_type values and media.images size keys.
   private fun parsePin(pin: JSONObject): PinImage? {
     val media = pin.optJSONObject("media") ?: return null
@@ -131,8 +136,9 @@ class PinterestClient(private val store: ConfigStore) {
     val img = best ?: return null
     val w = img.optInt("width")
     val h = img.optInt("height")
-    if (maxOf(w, h) < FLOOR_LONG_SIDE || minOf(w, h) < FLOOR_SHORT_SIDE) return null
-    val good = maxOf(w, h) >= MIN_LONG_SIDE && minOf(w, h) >= MIN_SHORT_SIDE
+    val quality = ImageFilter.classify(w, h)
+    if (quality == ImageFilter.Quality.REJECT) return null
+    val good = quality == ImageFilter.Quality.GOOD
     val url = img.optString("url", "").ifEmpty { return null }
     return PinImage(pin.getString("id"), url, w, h, good)
   }

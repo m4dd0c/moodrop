@@ -5,6 +5,7 @@ export type WallpaperTarget = 'home' | 'lock' | 'both';
 export type RotationStatus = {
   scheduled: boolean;
   paused: boolean;
+  haptics: boolean;
   needsReconnect: boolean;
   historyIds: string[];
   boardIds: string[];
@@ -35,9 +36,14 @@ type WallpaperEngineNative = {
   cancelRotation(): Promise<void>;
   changeNow(): Promise<void>;
   skip(): Promise<void>;
+  setPin(pinId: string): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   saveSettings(intervalMinutes: number, target: WallpaperTarget, wifiOnly: boolean): Promise<void>;
+  isBatteryUnrestricted(): Promise<boolean>;
+  openBatterySettings(): Promise<void>;
+  saveHaptics(enabled: boolean): Promise<void>;
+  saveTokenProxy(url: string): Promise<void>;
   saveClientCredentials(id: string, secret: string): Promise<void>;
   getStatus(): Promise<RotationStatus>;
   saveTokens(access: string, refresh: string | null, accessExpiresAt: number, refreshExpiresAt: number | null): Promise<void>;

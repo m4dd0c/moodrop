@@ -25,7 +25,12 @@ async function get<T>(path: string, query: Record<string, string> = {}): Promise
     throw new AuthError('Pinterest needs you to reconnect. Tap to sign in again.', 'expired');
   }
   if (res.status === 429) throw new ApiError('Pinterest is busy. Try again in a minute.', 429, true);
-  if (res.status === 403) throw new ApiError("Pinterest didn't allow access to that.", 403, false);
+  if (res.status === 403) {
+    // Surface Pinterest's own reason so access problems are diagnosable.
+    const body = await res.json().catch(() => ({} as { code?: number; message?: string }));
+    const reason = body.message ? `${body.message}${body.code ? ` (code ${body.code})` : ''}` : 'no reason given';
+    throw new ApiError(`Pinterest didn't allow access to that: ${reason}`, 403, false);
+  }
   if (!res.ok) throw new ApiError(`Pinterest error (${res.status}).`, res.status, res.status >= 500);
   return res.json() as Promise<T>;
 }

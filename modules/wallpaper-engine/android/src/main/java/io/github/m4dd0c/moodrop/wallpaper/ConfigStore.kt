@@ -78,6 +78,11 @@ class ConfigStore(context: Context) {
     get() = prefs.getString("clientSecret", null)
     set(v) = prefs.edit().putString("clientSecret", v).apply()
 
+  /** When set, token refresh goes through this proxy and no app secret is stored on the device. */
+  var tokenProxyUrl: String?
+    get() = prefs.getString("tokenProxyUrl", null)
+    set(v) = prefs.edit().putString("tokenProxyUrl", v).apply()
+
   var skippedIds: List<String>
     get() = readList("skipped")
     set(v) = writeList("skipped", v)
@@ -86,6 +91,10 @@ class ConfigStore(context: Context) {
   var historyIds: List<String>
     get() = readList("history")
     set(v) = writeList("history", v)
+
+  var haptics: Boolean
+    get() = prefs.getBoolean("haptics", true)
+    set(v) = prefs.edit().putBoolean("haptics", v).apply()
 
   var paused: Boolean
     get() = prefs.getBoolean("paused", false)

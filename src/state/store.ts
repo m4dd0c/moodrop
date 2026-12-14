@@ -1,17 +1,20 @@
 import { create } from 'zustand';
 import { WallpaperEngine, WallpaperTarget } from '../../modules/wallpaper-engine';
 import { getPin, listBoards } from '../api/pinterest';
-import { signIn } from '../auth/pinterest';
+import { handOverCredentials, signIn } from '../auth/pinterest';
 import { AuthError } from '../auth/tokenExchange';
+import { notify, setHapticsEnabled } from '../ui/haptics';
+import { clampInterval, formatRemaining } from './interval';
 import { Board, MOCK_BOARDS, Pin, mockPinsFor } from '../mock/data';
 
 const MINUTE = 60_000;
-export const MIN_INTERVAL_MIN = 15; // WorkManager's periodic minimum
-export const MAX_INTERVAL_MIN = 7 * 24 * 60; // 7 days
-const clampInterval = (m: number) => Math.min(MAX_INTERVAL_MIN, Math.max(MIN_INTERVAL_MIN, Math.round(m)));
 
 type State = {
   ready: boolean;
+  /** True once rotation has been set up (a wallpaper was applied or a schedule exists). Decides setup vs Home. */
+  started: boolean;
+  haptics: boolean;
+  setHaptics: (on: boolean) => void;
   busy: 'change' | 'skip' | 'pause' | null;
   lastChangeAt: number | null;
   sample: boolean;
@@ -29,10 +32,12 @@ type State = {
   skipped: string[];
   nextChangeAt: number | null;
   hydrate: () => Promise<void>;
+  refresh: () => Promise<void>;
   connect: () => Promise<void>;
   useSampleData: () => void;
   connectWithDevToken: () => Promise<void>;
-  loadBoards: () => Promise<void>;
+  /** Loads boards once; overlapping or recent calls reuse the result. `force` always refetches. */
+  loadBoards: (force?: boolean) => Promise<void>;
   disconnect: () => Promise<void>;
   toggleBoard: (id: string) => void;
   setIntervalMinutes: (m: number) => void;
@@ -41,14 +46,21 @@ type State = {
   start: () => Promise<void>;
   changeNow: () => Promise<void>;
   skip: () => Promise<void>;
+  setPin: (id: string) => Promise<void>;
   togglePause: () => Promise<void>;
 };
 
 const initial = {
+  haptics: true,
+  started: false, busy: null as 'change' | 'skip' | 'pause' | null, lastChangeAt: null as number | null,
   sample: false, boards: [] as Board[], boardsLoading: false, error: null as string | null,
   connected: false, boardIds: [] as string[], intervalMinutes: 360, target: 'both' as WallpaperTarget, wifiOnly: false,
   paused: false, current: null as Pin | null, history: [] as Pin[], skipped: [] as string[], nextChangeAt: null as number | null,
 };
+
+let boardsInflight: Promise<void> | null = null;
+let boardsLoadedAt = 0;
+const BOARDS_FRESH_MS = 60_000;
 
 export const useStore = create<State>((set, get) => {
   const mockRotate = (skipCurrent: boolean) => {
@@ -82,10 +94,13 @@ export const useStore = create<State>((set, get) => {
       set({ connected: false, error: 'Pinterest needs you to reconnect. Tap to sign in again.' });
       return;
     }
-    const current = st.currentId ? await resolve(st.currentId) : null;
+    // If a lookup fails (offline), keep what's already on screen rather than blanking the preview.
+    const prev = get().current;
+    const current = st.currentId ? ((await resolve(st.currentId)) ?? (prev?.id === st.currentId ? prev : null)) : null;
     const history = (await Promise.all(st.historyIds.map(resolve))).filter((p): p is Pin => !!p);
     set({
       current, history, paused: st.paused, boardIds: st.boardIds, lastChangeAt: st.lastChangeAt,
+      started: st.lastChangeAt != null || st.scheduled,
       intervalMinutes: clampInterval(st.intervalMinutes),
       target: st.target, wifiOnly: st.wifiOnly,
       nextChangeAt: st.paused ? null : st.nextRunAt,
@@ -105,6 +120,10 @@ export const useStore = create<State>((set, get) => {
     try { await fn(); } catch (e) { fail(e); }
     await sync().catch(() => {});
     set({ busy: null });
+    // One haptic per finished action the user caused, paired with the on-screen result.
+    if (kind !== 'pause') {
+      notify(get().error ? 'error' : 'success');
+    }
   };
 
   return {
@@ -114,15 +133,41 @@ export const useStore = create<State>((set, get) => {
     lastChangeAt: null,
     hydrate: async () => {
       try {
-        const a = await WallpaperEngine.getAuthState();
-        set({ connected: a.connected, boardIds: a.boardIds, ready: true });
-        if (a.connected) {
-          await get().loadBoards();
-          await sync().catch(() => {});
-        }
+        // Native reads only (fast, no network), so the first screen is chosen correctly.
+        const [a, st] = await Promise.all([WallpaperEngine.getAuthState(), WallpaperEngine.getStatus()]);
+        setHapticsEnabled(st.haptics);
+        set({
+          connected: a.connected,
+          boardIds: a.boardIds,
+          started: st.lastChangeAt != null || st.scheduled,
+          haptics: st.haptics,
+          paused: st.paused,
+          lastChangeAt: st.lastChangeAt,
+          intervalMinutes: clampInterval(st.intervalMinutes),
+          target: st.target,
+          wifiOnly: st.wifiOnly,
+          nextChangeAt: st.paused ? null : st.nextRunAt,
+          ready: true,
+        });
       } catch {
         set({ ready: true });
+        return;
       }
+      // Network work happens after the screen is up.
+      if (get().connected) {
+        await get().loadBoards();
+        await sync().catch(() => {});
+      }
+    },
+    setHaptics: (on) => {
+      setHapticsEnabled(on);
+      set({ haptics: on });
+      WallpaperEngine.saveHaptics(on).catch(() => {});
+    },
+    /** Re-read the engine. Called on foreground and periodically so background changes show up. */
+    refresh: async () => {
+      if (get().sample || get().busy || !get().connected) return;
+      await sync().catch(() => {});
     },
     connect: async () => {
       set({ error: null });
@@ -141,7 +186,7 @@ export const useStore = create<State>((set, get) => {
       if (!__DEV__ || !token) return set({ error: 'No dev token configured.' });
       try {
         await WallpaperEngine.saveTokens(token, null, Date.now() + 29 * 24 * 3600_000, null);
-        await WallpaperEngine.saveClientCredentials(process.env.EXPO_PUBLIC_PINTEREST_APP_ID ?? '', process.env.EXPO_PUBLIC_PINTEREST_APP_SECRET ?? '');
+        await handOverCredentials(process.env.EXPO_PUBLIC_PINTEREST_APP_ID ?? '');
         set({ connected: true, error: null });
         await get().loadBoards();
       } catch (e) {
@@ -149,20 +194,31 @@ export const useStore = create<State>((set, get) => {
       }
     },
     useSampleData: () => set({ connected: true, sample: true, boards: MOCK_BOARDS, error: null }),
-    loadBoards: async () => {
+    loadBoards: async (force = false) => {
       if (get().sample) return;
-      set({ boardsLoading: true, error: null });
-      try {
-        set({ boards: await listBoards() });
-      } catch (e) {
-        if (e instanceof AuthError && e.kind === 'expired') set({ connected: false, boardIds: [] });
-        set({ error: e instanceof Error ? e.message : 'Could not load boards.' });
-      } finally {
-        set({ boardsLoading: false });
-      }
+      // Already loading: share that request instead of starting a second one (which flashed "Loading" over a full list).
+      if (boardsInflight) return boardsInflight;
+      // Fresh enough: keep what's on screen.
+      if (!force && get().boards.length && Date.now() - boardsLoadedAt < BOARDS_FRESH_MS) return;
+      // Only show the loading state when there is nothing to show yet.
+      set({ boardsLoading: !get().boards.length, error: null });
+      boardsInflight = (async () => {
+        try {
+          set({ boards: await listBoards() });
+          boardsLoadedAt = Date.now();
+        } catch (e) {
+          if (e instanceof AuthError && e.kind === 'expired') set({ connected: false, boardIds: [] });
+          set({ error: e instanceof Error ? e.message : 'Could not load boards.' });
+        } finally {
+          set({ boardsLoading: false });
+          boardsInflight = null;
+        }
+      })();
+      return boardsInflight;
     },
     disconnect: async () => {
       await WallpaperEngine.clearAll().catch(() => {});
+      boardsLoadedAt = 0;
       set({ ...initial, ready: true });
     },
     toggleBoard: (id) => {
@@ -190,6 +246,15 @@ export const useStore = create<State>((set, get) => {
       if (get().sample) return mockRotate(true);
       await act('skip', () => WallpaperEngine.skip());
     },
+    setPin: async (id) => {
+      if (get().sample) {
+        const { history, current } = get();
+        const pin = history.find((p) => p.id === id);
+        if (pin) set({ current: pin, history: [...(current ? [current] : []), ...history.filter((p) => p.id !== id)].slice(0, 8) });
+        return;
+      }
+      await act('change', () => WallpaperEngine.setPin(id));
+    },
     togglePause: async () => {
       if (get().sample) return set((s) => ({ paused: !s.paused, nextChangeAt: s.paused ? Date.now() + s.intervalMinutes * MINUTE : null }));
       await act('pause', () => (get().paused ? WallpaperEngine.resume() : WallpaperEngine.pause()));
@@ -199,8 +264,4 @@ export const useStore = create<State>((set, get) => {
 
 export const boardById = (id: string) => useStore.getState().boards.find((b) => b.id === id);
 
-export function formatRemaining(ms: number): string {
-  const m = Math.max(0, Math.round(ms / 60000));
-  const h = Math.floor(m / 60);
-  return h ? `${h}h ${m % 60}m` : `${m}m`;
-}
+export { formatRemaining };

@@ -1,86 +1,57 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { Switch, Text, TextInput } from 'react-native';
+import { Switch } from 'react-native';
 import type { WallpaperTarget } from '../modules/wallpaper-engine';
-import { MAX_INTERVAL_MIN, MIN_INTERVAL_MIN, useStore } from '../src/state/store';
-import { Body, Button, Chip, H1, Row, Screen } from '../src/ui/components';
-import { fonts } from '../src/ui/tokens';
+import { useStore } from '../src/state/store';
+import { Body, Button, Chip, H1, InfoToggle, PillRow, Screen, SectionLabel } from '../src/ui/components';
+import { BatterySection } from '../src/ui/BatterySection';
+import { IntervalPicker } from '../src/ui/IntervalPicker';
 import { useTheme } from '../src/ui/theme';
 
-const PRESETS = [60, 180, 360, 720, 1440]; // minutes
-const UNITS = [{ l: 'min', m: 1 }, { l: 'hours', m: 60 }, { l: 'days', m: 1440 }];
 
-export function describeInterval(min: number): string {
-  if (min % 1440 === 0) return `${min / 1440} ${min === 1440 ? 'day' : 'days'}`;
-  if (min % 60 === 0) return `${min / 60} ${min === 60 ? 'hour' : 'hours'}`;
-  if (min > 60) return `${Math.floor(min / 60)}h ${min % 60}m`;
-  return `${min} min`;
-}
 const TARGETS: { v: WallpaperTarget; l: string }[] = [{ v: 'home', l: 'Home' }, { v: 'lock', l: 'Lock' }, { v: 'both', l: 'Both' }];
 
-export function RhythmControls() {
+/** Schedule: how often the wallpaper changes. */
+export function IntervalControls() {
+  const { intervalMinutes, setIntervalMinutes } = useStore();
+  return <IntervalPicker value={intervalMinutes} onChange={setIntervalMinutes} />;
+}
+
+/** Where the wallpaper is applied, and the Wi-Fi rule. */
+export function DeliveryControls({ showLabel = true }: { showLabel?: boolean }) {
   const t = useTheme();
-  const { intervalMinutes, setIntervalMinutes, target, setTarget, wifiOnly, setWifiOnly } = useStore();
-  const isPreset = PRESETS.includes(intervalMinutes);
-  const [custom, setCustom] = useState(!isPreset);
-  const [unit, setUnit] = useState(intervalMinutes % 1440 === 0 ? 2 : intervalMinutes % 60 === 0 ? 1 : 0);
-  const [text, setText] = useState(String(intervalMinutes / UNITS[unit].m));
-
-  const commit = (raw: string, u: number) => {
-    const n = parseFloat(raw.replace(',', '.'));
-    if (Number.isFinite(n) && n > 0) setIntervalMinutes(n * UNITS[u].m);
-  };
-  const outOfRange = (() => {
-    const n = parseFloat(text.replace(',', '.')) * UNITS[unit].m;
-    return Number.isFinite(n) && (n < MIN_INTERVAL_MIN || n > MAX_INTERVAL_MIN);
-  })();
-
+  const { target, setTarget, wifiOnly, setWifiOnly } = useStore();
   return (
     <>
-      <H1>
-        Change every <Text style={{ color: t.accent }}>{describeInterval(intervalMinutes)}</Text>
-      </H1>
-      <Row>
-        {PRESETS.map((m) => (
-          <Chip key={m} label={`${m / 60}h`} on={!custom && m === intervalMinutes}
-            onPress={() => { setCustom(false); setIntervalMinutes(m); }} />
-        ))}
-        <Chip label="Custom" on={custom} onPress={() => { setCustom(true); setText(String(intervalMinutes / UNITS[unit].m)); }} />
-      </Row>
-      {custom && (
-        <>
-          <Row>
-            <TextInput
-              value={text}
-              onChangeText={(v) => { setText(v); commit(v, unit); }}
-              keyboardType="decimal-pad"
-              maxLength={6}
-              style={{ minWidth: 90, backgroundColor: t.chip, color: t.ink, borderRadius: 20, paddingHorizontal: 18, paddingVertical: 10, fontFamily: fonts.sansMedium, fontSize: 16 }}
-            />
-            {UNITS.map((u, i) => (
-              <Chip key={u.l} label={u.l} on={i === unit} onPress={() => { setUnit(i); commit(text, i); }} />
-            ))}
-          </Row>
-          <Body style={{ fontSize: 13, color: outOfRange ? t.accent : t.muted }}>
-            {outOfRange ? 'Pick between 15 minutes and 7 days.' : 'From 15 minutes up to 7 days.'}
-          </Body>
-        </>
-      )}
-      <Body>Where</Body>
-      <Row>{TARGETS.map((x) => <Chip key={x.v} label={x.l} on={x.v === target} onPress={() => setTarget(x.v)} />)}</Row>
-      <Row style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-        <Text style={{ fontFamily: fonts.sansMedium, color: t.ink }}>Wi-Fi only</Text>
-        <Switch value={wifiOnly} onValueChange={setWifiOnly} trackColor={{ true: t.accent }} />
-      </Row>
+      {showLabel && <Body>Where</Body>}
+      <PillRow>{TARGETS.map((x) => <Chip key={x.v} fill label={x.l} on={x.v === target} onPress={() => setTarget(x.v)} />)}</PillRow>
+      <InfoToggle label="Wi-Fi only" trailing={<Switch value={wifiOnly} onValueChange={setWifiOnly} trackColor={{ true: t.accent }} />}>
+        Moodrop only changes your wallpaper while you're on Wi-Fi, so it never uses mobile data. If Wi-Fi isn't available at the scheduled time, the change waits until it is.
+      </InfoToggle>
       <Body style={{ fontSize: 13 }}>Android may shift timing by a few minutes to save battery.</Body>
     </>
   );
 }
 
-export default function Rhythm() {
+/** Everything together (first-run setup and Settings). */
+export function RhythmControls() {
   return (
-    <Screen footer={<Button label="Continue" onPress={() => router.replace('/battery')} />}>
+    <>
+      <IntervalControls />
+      <DeliveryControls />
+    </>
+  );
+}
+
+/** First-run setup: rhythm and background access on one page, then straight into the app. */
+export default function Rhythm() {
+  const start = useStore((s) => s.start);
+  return (
+    <Screen footer={<Button label="Start Moodrop" onPress={async () => { await start(); router.replace('/home'); }} />}>
+      <H1>Set your rhythm</H1>
       <RhythmControls />
+      <SectionLabel>Background</SectionLabel>
+      <Body style={{ fontSize: 13 }}>Some phones pause background apps to save battery. Allow Moodrop to run in the background so your wallpaper changes on time.</Body>
+      <BatterySection />
     </Screen>
   );
 }

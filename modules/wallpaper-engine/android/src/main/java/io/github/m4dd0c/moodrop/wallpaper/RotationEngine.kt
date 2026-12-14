@@ -16,15 +16,43 @@ object RotationEngine {
     try {
       val choice = if (store.accessToken != null && store.boardIds.isNotEmpty()) fromBoards(store) else fromUrls(store)
       WallpaperSetter.setFromUrl(context, choice.url, Target.parse(store.target))
-      store.currentId?.let { prev -> store.historyIds = (listOf(prev) + store.historyIds.filter { it != prev }).take(HISTORY) }
-      store.recentIds = Picker.remember(store.recentIds, choice.id, choice.poolSize)
-      store.currentId = choice.id
-      store.lastChangeAt = System.currentTimeMillis()
-      store.lastError = null
+      record(store, choice.id, choice.poolSize)
     } catch (e: Exception) {
       store.lastError = message(e)
       throw e
     }
+  }
+
+  /** Re-apply a specific Pin (picked from the history strip). */
+  fun setPin(context: Context, pinId: String) {
+    val store = ConfigStore(context)
+    try {
+      val image = try {
+        PinterestClient(store).getPinImage(pinId)
+      } catch (e: BoardNotFoundException) {
+        throw NonRetryableException("That Pin isn't available any more.")
+      } ?: throw NonRetryableException("That Pin can't be used as a wallpaper.")
+      WallpaperSetter.setFromUrl(context, image.url, Target.parse(store.target))
+      record(store, image.pinId, 100)
+    } catch (e: Exception) {
+      store.lastError = message(e)
+      throw e
+    }
+  }
+
+  /** Shared bookkeeping after any successful change. */
+  private fun record(store: ConfigStore, id: String, poolSize: Int) {
+    val prev = store.currentId
+    if (prev != null && prev != id) {
+      store.historyIds = (listOf(prev) + store.historyIds.filter { it != prev && it != id }).take(HISTORY)
+    } else {
+      store.historyIds = store.historyIds.filter { it != id }
+    }
+    store.recentIds = Picker.remember(store.recentIds, id, poolSize)
+    store.skippedIds = store.skippedIds.filter { it != id } // choosing a Pin again un-skips it
+    store.currentId = id
+    store.lastChangeAt = System.currentTimeMillis()
+    store.lastError = null
   }
 
   private fun fromBoards(store: ConfigStore): Choice {

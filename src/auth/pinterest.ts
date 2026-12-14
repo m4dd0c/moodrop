@@ -1,7 +1,7 @@
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { WallpaperEngine } from '../../modules/wallpaper-engine';
-import { AuthError, exchangeCode, refreshTokens, Tokens } from './tokenExchange';
+import { AuthError, exchangeCode, refreshTokens, TOKEN_PROXY_URL, Tokens } from './tokenExchange';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -10,11 +10,18 @@ const discovery = {
   tokenEndpoint: 'https://api.pinterest.com/v5/oauth/token',
 };
 
-// Register exactly this URI in the Pinterest developer portal (risk R5).
-export const redirectUri = AuthSession.makeRedirectUri({ scheme: 'moodrop', path: 'oauth' });
+// Must match the URI registered in the Pinterest developer portal EXACTLY, trailing slash included:
+// the token endpoint answers 403 (code 29) for any other spelling (risk R5).
+export const redirectUri = 'moodrop://oauth/';
 
 const persist = (t: Tokens) =>
   WallpaperEngine.saveTokens(t.accessToken, t.refreshToken, t.accessExpiresAt, t.refreshExpiresAt);
+
+/** The background worker refreshes tokens natively, so it needs a way to do that too (risk R1). */
+export async function handOverCredentials(clientId: string): Promise<void> {
+  if (TOKEN_PROXY_URL) await WallpaperEngine.saveTokenProxy(TOKEN_PROXY_URL);
+  else await WallpaperEngine.saveClientCredentials(clientId, process.env.EXPO_PUBLIC_PINTEREST_APP_SECRET ?? '');
+}
 
 /** Resolves true when connected, false when the user cancelled. Throws AuthError otherwise. */
 export async function signIn(): Promise<boolean> {
@@ -37,7 +44,7 @@ export async function signIn(): Promise<boolean> {
   }
   await persist(await exchangeCode(result.params.code, redirectUri));
   // The background worker refreshes tokens natively, so it needs the credentials too (risk R1).
-  await WallpaperEngine.saveClientCredentials(clientId, process.env.EXPO_PUBLIC_PINTEREST_APP_SECRET ?? '');
+  await handOverCredentials(clientId);
   return true;
 }
 

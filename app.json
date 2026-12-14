@@ -12,7 +12,16 @@
       "expo-status-bar",
       "expo-dev-client",
       "expo-font",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-build-properties",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(...); }\n-keep class androidx.work.impl.WorkDatabase_Impl { *; }\n-keep class androidx.work.** { *; }\n-keep class io.github.m4dd0c.moodrop.wallpaper.** { *; }"
+          }
+        }
+      ]
     ],
     "android": {
       "package": "io.github.m4dd0c.moodrop",
